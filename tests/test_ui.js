@@ -160,3 +160,33 @@ test('risk monitor reports unknown news evidence without presenting zero risk', 
   assert.match(element('#out').innerHTML, /News Risk/);
   assert.match(element('#out').innerHTML, /UNAVAILABLE/);
 });
+
+test('discover risk chips reflect risk level instead of always warning', () => {
+  const {context} = setup();
+  assert.match(vm.runInContext('riskChip(24)', context), /score-chip risk low/);
+  assert.match(vm.runInContext('riskChip(55)', context), /score-chip risk mid/);
+  assert.match(vm.runInContext('riskChip(80)', context), /score-chip risk high/);
+});
+
+test('VIX change uses inverse direction colour', () => {
+  const {context} = setup();
+  assert.match(vm.runInContext('pctInverse(-11.78)', context), /class="good">-11\.78%/);
+  assert.match(vm.runInContext('pctInverse(4)', context), /class="bad">\+4\.00%/);
+});
+
+test('market news rows show readable times and hide generic tags', () => {
+  const {context} = setup();
+  const html = vm.runInContext("newsRows([{title:'T',publisher:'P',published:'2026-12-18T13:40:55+00:00',reliability:62,event_type:'GENERAL',confirmation:'UNVERIFIED',sentiment:'NEUTRAL',impact:'LOW'}])", context);
+  assert.doesNotMatch(html, /T13:40:55/);
+  assert.match(html, /UNVERIFIED/);
+  assert.doesNotMatch(html, />GENERAL</);
+  assert.doesNotMatch(html, />NEUTRAL</);
+  assert.match(html, /Source reliability 62\/100/);
+});
+
+test('news event rows use singular outlet wording', () => {
+  const {context} = setup();
+  const html = vm.runInContext("newsEventPanel({news_risk:{events:[{type:'EARNINGS',title:'T',confirmation:'REPORTED',outlet_count:1,risk_points:1}]}})", context);
+  assert.match(html, />1 outlet</);
+  assert.doesNotMatch(html, /1 outlets/);
+});
