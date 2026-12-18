@@ -332,6 +332,49 @@ class DataTest(unittest.TestCase):
         self.assertEqual(len(result), 3)
         gdelt.assert_not_called()
 
+    def test_news_search_uses_google_fallback_when_other_providers_are_empty(self):
+        fallback = [{"title": "Fed holds rates steady", "url": "https://example.com/fed",
+                     "publisher": "Example News", "domain": "example.com", "source": "google-news",
+                     "published": "2026-12-18T12:00:00+00:00"}]
+        with patch.object(app, "yahoo_news_search", return_value=[]), \
+             patch.object(app, "gdelt_news", return_value=[]), \
+             patch.object(app, "google_news_search", return_value=fallback) as google:
+            raw = app.fast_news("Federal Reserve")
+            result = app.news_search("Federal Reserve")
+        self.assertEqual(raw[0]["title"], "Fed holds rates steady")
+        google.assert_called()
+        self.assertEqual(result["items"][0]["title"], "Fed holds rates steady")
+        self.assertEqual(result["provider"], "Google News RSS fallback")
+        self.assertIsNone(result["message"])
+
+    def test_news_search_with_no_results_gives_clear_message(self):
+        with patch.object(app, "fast_news", return_value=[]):
+            result = app.news_search("Zzz Unknown Topic")
+        self.assertEqual(result["items"], [])
+        self.assertIn("No headlines found for \"Zzz Unknown Topic\"", result["message"])
+        self.assertIn("ticker", result["message"])
+        self.assertFalse(result["risk"]["available"])
+
+    def test_google_news_feed_parses_titles_and_publishers(self):
+        rss = ("<?xml version=\"1.0\"?><rss><channel>"
+               "<item><title>Fed holds rates steady - WSJ</title><link>https://news.google.com/rss/articles/abc</link>"
+               "<pubDate>Fri, 18 Dec 2026 19:00:00 GMT</pubDate>"
+               "<source url=\"https://www.wsj.com\">WSJ</source></item>"
+               "<item><title>Fed holds rates steady - WSJ</title><link>https://news.google.com/rss/articles/dup</link></item>"
+               "<item><title>Markets react to Fed decision - Reuters</title><link>https://news.google.com/rss/articles/def</link>"
+               "<source url=\"https://www.reuters.com\">Reuters</source></item>"
+               "</channel></rss>")
+        with patch.object(app, "http_text", return_value=rss), \
+             patch.object(app, "disk_cache_get", return_value=None), \
+             patch.object(app, "disk_cache_put"):
+            items = app.google_news_search("Federal Reserve", 10)
+        self.assertEqual([x["title"] for x in items], ["Fed holds rates steady", "Markets react to Fed decision"])
+        self.assertEqual(items[0]["publisher"], "WSJ")
+        self.assertEqual(items[0]["domain"], "wsj.com")
+        self.assertEqual(items[0]["published"], "2026-12-18T19:00:00+00:00")
+        self.assertEqual(items[0]["source"], "google-news")
+        self.assertEqual(app.reliability(items[1]), 88)
+
     def test_news_provider_outages_preserve_available_source(self):
         with patch.object(app, "yahoo_news_search", side_effect=TimeoutError("Yahoo down")), \
              patch.object(app, "gdelt_news", return_value=[{"title": "Alternate feed"}]):
