@@ -190,3 +190,13 @@ test('news event rows use singular outlet wording', () => {
   assert.match(html, />1 outlet</);
   assert.doesNotMatch(html, /1 outlets/);
 });
+
+test('all UI styles stay in app.css', () => {
+  const root = path.join(__dirname, '..');
+  const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+  const css = fs.readFileSync(path.join(root, 'app.css'), 'utf8');
+  assert.doesNotMatch(html, /<style\b/i);
+  assert.match(html, /href="\/app\.css"/);
+  assert.match(css, /\.score-chip\.risk\.low\{/);
+  assert.match(css, /@media\(max-width:1180px\)/);
+});
