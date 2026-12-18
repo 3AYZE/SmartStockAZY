@@ -160,3 +160,59 @@ test('risk monitor reports unknown news evidence without presenting zero risk', 
   assert.match(element('#out').innerHTML, /News Risk/);
   assert.match(element('#out').innerHTML, /UNAVAILABLE/);
 });
+
+test('discover risk chips reflect risk level instead of always warning', () => {
+  const {context} = setup();
+  assert.match(vm.runInContext('riskChip(24)', context), /score-chip risk low/);
+  assert.match(vm.runInContext('riskChip(55)', context), /score-chip risk mid/);
+  assert.match(vm.runInContext('riskChip(80)', context), /score-chip risk high/);
+});
+
+test('VIX change uses inverse direction colour', () => {
+  const {context} = setup();
+  assert.match(vm.runInContext('pctInverse(-11.78)', context), /class="good">-11\.78%/);
+  assert.match(vm.runInContext('pctInverse(4)', context), /class="bad">\+4\.00%/);
+});
+
+test('market news rows show readable times and hide generic tags', () => {
+  const {context} = setup();
+  const html = vm.runInContext("newsRows([{title:'T',publisher:'P',published:'2026-12-18T13:40:55+00:00',reliability:62,event_type:'GENERAL',confirmation:'UNVERIFIED',sentiment:'NEUTRAL',impact:'LOW'}])", context);
+  assert.doesNotMatch(html, /T13:40:55/);
+  assert.match(html, /UNVERIFIED/);
+  assert.doesNotMatch(html, />GENERAL</);
+  assert.doesNotMatch(html, />NEUTRAL</);
+  assert.match(html, /Source reliability 62\/100/);
+});
+
+test('news event rows use singular outlet wording', () => {
+  const {context} = setup();
+  const html = vm.runInContext("newsEventPanel({news_risk:{events:[{type:'EARNINGS',title:'T',confirmation:'REPORTED',outlet_count:1,risk_points:1}]}})", context);
+  assert.match(html, />1 outlet</);
+  assert.doesNotMatch(html, /1 outlets/);
+});
+
+test('news search shows a clear message when no headlines are found', async () => {
+  const {context, element} = setup();
+  vm.runInContext('renderGeneration=1;News()', context);
+  element('#newsQuery').value = 'Federal Reserve';
+  element('#newsSearch').onsubmit({preventDefault() {}});
+  context.pending.get('/api/news-search/Federal%20Reserve')({
+    items: [], resolved_query: 'Federal Reserve',
+    message: 'No headlines found for "Federal Reserve". Try a ticker like NVDA or a broad topic like "stock market".',
+    risk: {available: false, score: null, events: [], confirmed_event_count: 0, event_count: 0},
+    provider: 'Fast Yahoo Finance news with GDELT fallback', updated_at: '2026-12-18T12:00:00Z',
+  });
+  await settle();
+  assert.match(element('#newsOut').innerHTML, /No headlines found for/);
+  assert.match(element('#newsOut').innerHTML, /Try a ticker like NVDA/);
+});
+
+test('all UI styles stay in app.css', () => {
+  const root = path.join(__dirname, '..');
+  const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+  const css = fs.readFileSync(path.join(root, 'app.css'), 'utf8');
+  assert.doesNotMatch(html, /<style\b/i);
+  assert.match(html, /href="\/app\.css"/);
+  assert.match(css, /\.score-chip\.risk\.low\{/);
+  assert.match(css, /@media\(max-width:1180px\)/);
+});

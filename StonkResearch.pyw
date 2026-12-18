@@ -20,6 +20,8 @@ else:
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -211,6 +213,14 @@ def http_json(url, headers=None, timeout=12, method="GET", data=None, retries=1)
             if attempt < retries:
                 time.sleep(.25 * (attempt + 1))
     raise RuntimeError(f"Request failed: {last}")
+
+
+def http_text(url, headers=None, timeout=10, max_bytes=2_000_000):
+    h = {"User-Agent": "Mozilla/5.0 StonkResearch/0.5", "Accept": "application/rss+xml,application/xml,text/xml,*/*"}
+    if headers:
+        h.update(headers)
+    with urlopen(Request(url, headers=h), timeout=timeout) as r:
+        return r.read(max_bytes).decode("utf-8", "replace")
 
 
 @contextmanager
@@ -638,6 +648,60 @@ def yahoo_news_search(query_text, max_records=20):
     return cache_put(key, out)
 
 
+def google_news_search(query_text, max_records=20):
+    query_text = (query_text or "").strip()
+    if not query_text:
+        return []
+    key = ("google_news", query_text.lower(), max_records)
+    c = cache_get(key, 900)
+    if c is not None:
+        return c
+    persistent = disk_cache_get(f"google_news:{query_text.lower()}:{max_records}", 1200)
+    if persistent is not None:
+        return cache_put(key, persistent)
+    params = urlencode({"q": query_text, "hl": "en-US", "gl": "US", "ceid": "US:en"})
+    text = http_text(f"https://news.google.com/rss/search?{params}", timeout=7)
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError:
+        return []
+    out, seen = [], set()
+    for node in root.findall("./channel/item"):
+        title = (node.findtext("title") or "").strip()
+        url = (node.findtext("link") or "").strip()
+        source = node.find("source")
+        publisher = (source.text or "").strip() if source is not None else ""
+        domain = urlparse(source.get("url") or "").netloc.lower().replace("www.", "") if source is not None else ""
+        if not publisher:
+            suffix = re.search(r"\s+-\s+([^-]{1,60})$", title)
+            if suffix:
+                publisher = suffix.group(1).strip()
+                title = title[:suffix.start()].strip()
+        elif title.endswith(" - " + publisher):
+            title = title[: -(len(publisher) + 3)].strip()
+        if not title or not url or title.lower() in seen:
+            continue
+        seen.add(title.lower())
+        published = None
+        raw_date = (node.findtext("pubDate") or "").strip()
+        try:
+            dt = parsedate_to_datetime(raw_date) if raw_date else None
+            if dt is not None:
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                published = dt.astimezone(timezone.utc).isoformat()
+        except (TypeError, ValueError, IndexError, OverflowError):
+            published = None
+        out.append({
+            "title": title, "url": url, "publisher": publisher or domain, "domain": domain,
+            "published": published, "source": "google-news",
+        })
+        if len(out) >= max_records:
+            break
+    disk_cache_put(f"google_news:{query_text.lower()}:{max_records}", out)
+    return cache_put(key, out)
+
+
 def fast_news(query_text, max_records=24, deep=False):
     primary_error = None
     try:
@@ -661,6 +725,12 @@ def fast_news(query_text, max_records=24, deep=False):
                 seen.add(key); merged.append(item)
                 if len(merged) >= max_records:
                     break
+    # Both primary providers can return no result for broad topic queries.
+    if not merged:
+        try:
+            merged.extend(google_news_search(query_text, max_records))
+        except Exception:
+            pass
     return merged[:max_records]
 
 
@@ -1533,7 +1603,15 @@ def news_search(query_text):
         return cached
     raw = fast_news(q, 24, False)
     ns = news_score(raw); items = ns.pop("items")
-    result = {"query": q, "resolved_query": q, "risk": ns, "items": items, "updated_at": now_iso(), "provider": "Fast Yahoo Finance news with GDELT fallback"}
+    provider = "Fast Yahoo Finance news with GDELT fallback"
+    if items and all(x.get("source") == "google-news" for x in items):
+        provider = "Google News RSS fallback"
+    elif any(x.get("source") == "google-news" for x in items):
+        provider = "Fast Yahoo Finance news with GDELT and Google News fallback"
+    message = None
+    if not items:
+        message = f'No headlines found for "{q}". Check the spelling, or try a ticker like NVDA or a broad topic like "stock market".'
+    result = {"query": q, "resolved_query": q, "risk": ns, "items": items, "message": message, "updated_at": now_iso(), "provider": provider}
     return cache_put(key, result)
 
 
