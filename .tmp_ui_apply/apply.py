@@ -1,8 +1,9 @@
-import json, pathlib, sys
+import base64, gzip, json, pathlib, sys
 root = pathlib.Path('.')
 p = root / 'app.js'
 text = p.read_text(encoding='utf-8')
-edits = json.loads((root / '.tmp_ui_apply' / 'edits.json').read_text(encoding='utf-8'))
+b64 = ''.join((root / '.tmp_ui_apply' / 'edits.gz.b64').read_text(encoding='ascii').split())
+edits = json.loads(gzip.decompress(base64.b64decode(b64)).decode('utf-8'))
 for old, new in edits:
     n = text.count(old)
     if n != 1:
