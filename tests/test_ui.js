@@ -191,6 +191,22 @@ test('news event rows use singular outlet wording', () => {
   assert.doesNotMatch(html, /1 outlets/);
 });
 
+test('news search shows a clear message when no headlines are found', async () => {
+  const {context, element} = setup();
+  vm.runInContext('renderGeneration=1;News()', context);
+  element('#newsQuery').value = 'Federal Reserve';
+  element('#newsSearch').onsubmit({preventDefault() {}});
+  context.pending.get('/api/news-search/Federal%20Reserve')({
+    items: [], resolved_query: 'Federal Reserve',
+    message: 'No headlines found for "Federal Reserve". Try a ticker like NVDA or a broad topic like "stock market".',
+    risk: {available: false, score: null, events: [], confirmed_event_count: 0, event_count: 0},
+    provider: 'Fast Yahoo Finance news with GDELT fallback', updated_at: '2026-12-18T12:00:00Z',
+  });
+  await settle();
+  assert.match(element('#newsOut').innerHTML, /No headlines found for/);
+  assert.match(element('#newsOut').innerHTML, /Try a ticker like NVDA/);
+});
+
 test('all UI styles stay in app.css', () => {
   const root = path.join(__dirname, '..');
   const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
